@@ -13,6 +13,8 @@ inline bool endsWith(const char* s, const char* ext) {
 }
 inline bool isMp3(const char* name){return endsWith(name,".mp3");}
 inline bool isFlac(const char* name){return endsWith(name,".flac");}
-inline bool isAudio(const char* name){return isMp3(name)||isFlac(name);}
+inline bool isMdx(const char* name){return endsWith(name,".mdx");}
+inline bool isVgm(const char* name){return endsWith(name,".vgm")||endsWith(name,".vgz");}
+inline bool isAudio(const char* name){return isMp3(name)||isFlac(name)||isVgm(name)||isMdx(name);}
 inline bool useSd(bool mounted, bool hasPlayableTrack){return mounted&&hasPlayableTrack;}
 }

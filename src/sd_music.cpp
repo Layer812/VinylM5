@@ -39,7 +39,7 @@ volatile bool catalogRunning=false;
 bool cacheLoaded=false, cacheFS=false;
 char preferredFolder[512]={};
 constexpr uint32_t kCacheMagic=0x56534458u; // "XDSV", LE
-constexpr uint16_t kCacheVersion=2;
+constexpr uint16_t kCacheVersion=4; // Rebuild index for newly recognized .mdx tracks.
 constexpr char kCachePath[]="/.vinyl_sd_catalog.bin";
 constexpr char kCacheTmp[]="/.vinyl_sd_catalog.tmp";
 struct CacheHeader { uint32_t magic; uint16_t version; uint16_t count; uint64_t size; uint32_t hash; };
@@ -109,7 +109,8 @@ static bool selectRearGpioRoute(){
 }
 
 
-// Probe only the selected C or B/A group; never cross-probe.
+// Use the SD library's tested SPI initialization on the three fixed
+// manufacturer pinouts. No arbitrary GPIO combinations are probed.
 // Between failed trials, CS is HIGH, the SPI peripheral is shut down
 // and GPIO0/9/44 are released. Power and ground must match physically.
 class AutoMountBus {
@@ -392,7 +393,7 @@ void scanDirectoryCatalog(uint8_t index) {
  folders[index].scanned=true;
 }
 }
-bool begin(sdautodetect::Mode mode){
+bool begin(){
  if(ready)return true;
  if(!sdMutex)sdMutex=xSemaphoreCreateMutex();
  if(!sdMutex){Serial.println("VinylM5 SD: mutex allocation failed");return false;}
@@ -404,7 +405,6 @@ bool begin(sdautodetect::Mode mode){
  lastTriedHz=workingHz=0;
  cardBytes=0;
  detectedProfile="NONE";
- Serial.printf("VinylM5 SD: selected group=%s (exclusive)\n", mode==sdautodetect::Mode::OfficialC?"C/OFFICIAL":"B/A/COMPAT");
  // 3V3_L2 is powered in normal L2/L3A states (M5PM1 management).
  // Do not manually toggle the power rail, OLED or PMIC.
  const bool muxReady=selectRearGpioRoute();
@@ -413,14 +413,14 @@ bool begin(sdautodetect::Mode mode){
    Serial.println("VinylM5 SD: MUX control unverified; SD access canceled");
    return false;
  }
- // Try ONLY the selected C or B/A SPI group using the FAT32 mount path that
+ // Try the three documented SPI layouts using the FAT32 mount path that
  // already succeeded on StopWatch. The weak open-drain CMD0-only preflight
  // could fail before any attempt reached the working SD driver.
  AutoMountBus bus;
  uint32_t mountedHz=0;
- const sdautodetect::Pins* detected=sdautodetect::mount(bus,mountedHz,mode);
+ const sdautodetect::Pins* detected=sdautodetect::mount(bus,mountedHz);
  if(!detected){
-   Serial.println("VinylM5 SD AUTO: selected group mount failed (other group not probed); check FAT32, pins, card contact, and 3V3/GND");
+   Serial.println("VinylM5 SD AUTO: A/B/C mount failed; check FAT32, pins, card contact, and 3V3/GND");
    return false;
  }
  detectedProfile=detected->label;

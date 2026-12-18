@@ -1,0 +1,128 @@
+VinylM5 — STATE / HISTORY / NEXT WORK
+Current as of: 2026-12-18 JST
+GitHub: https://github.com/Layer812/VinylM5 (main)
+WebBurner (user-supplied current distribution): https://burner.m5stack.com/CD8PA3
+Audience: future maintainer / other development tools / other LLM coding agents.
+
+SOURCE SNAPSHOT
+  R23 YM3526 + YM2612/SN76489 mix FIX1 + R23 BUILD FIX1 msmBlock.
+  Base: R21 PCM MULTI CHIP FULL SOURCE ZIP and overlays applied in strict
+  order in BUILD_AND_HANDOFF.txt. These were generated in the earlier chat.
+  Original project folder: VinylM5_R19_VGZ_MULTI_DEV.
+  Source is here, not only in old ZIP messages. Legacy R16 variant files in
+  variants/ are retained for history, not the current VGM build.
+  Pinned upstream vgmM5 core: a0a0f974dec0a6f673646512f2eafa2b5e51e602.
+  Core library in lib/vgmM5lib, MDX driver in src/mdx_core, inflate in
+  src/vgz_puff.cpp; vendored to make the source independently recoverable.
+  Windows PlatformIO env: vinylm5_vgm_work. Current public build code is R23.
+
+HARDWARE / ENVIRONMENT
+  M5Stack StopWatch / ESP32-S3, 468x468 AMOLED, Flash 16 MiB, PSRAM.
+  Build: espressif32@6.12.0 / Arduino, M5Unified 0.2.25, M5GFX 0.2.33,
+  M5PM1 1.0.7, M5IOE1 1.0.9, ESP8266Audio 1.9.7, M5 BOARD_ID=30.
+  Retain known-working USB OTG MSC ARDUINO_USB_MODE=0 and qio_opi.
+  Old workstation used F:\build\tmp with COM16; not a universal device identity.
+  A local device MAC was deliberately omitted from this public repository.
+
+USER-CONFIRMED (NOT LABORATORY-REVERIFIED)
+  - Latest R23 build FIX1 after compiling: user said audio now plays and
+    explicitly confirmed VGM and MDX music playback (2026-11-18 dialogue).
+  - USB FAT16 drive mode can be entered (user correction after initial doubt).
+  - Folder PNG image renders as record-center label (user-confirmed).
+  - Earlier R19 FIX3 persistent volume confirmed by user across track change.
+  - Earlier R19 YM2151/VGZ playback was reported good.
+  - Earlier SD MP3 playback confirmed. R22 PDX/PCM audio quality across all
+    PDX instruments was not separately proven.
+  - WebBurner URL above provided by the user; do not infer M5Burner share code.
+  - User reported YM2612 + SN76489 buzzing before R23. After R23 user said
+    'now plays'; exact per-chip audio fidelity and clipping across many tracks
+    remain UNVERIFIED. Avoid overstating this as complete YM2612 accuracy.
+
+IMPLEMENTED COMPONENTS
+  R16: FAT16 USB music source, USB MSC, SPI microSD profiles, catalog,
+       fast startup, DJ scratch, record visualization and label art.
+  R17: VGM and SN76489 PSG path at 44.1 kHz; FAT16 folder handling.
+  R18: FM music engine based on pinned Layer812/vgmM5.
+  R19: VGZ streaming/decompression, YM2151 and other FM variants;
+       volume user range 0..200 with Preferences namespace 'vinyl', key
+       'volume', default 85 and tap step 12; no permanent plus/minus controls.
+  R20: YM2608/2610 FM+SSG, YM2612 DAC/PCM bank support and 0x64 wait override.
+  R21: MSM6258, MSM6295, SegaPCM, C140/C352 additional PCM paths;
+       WDT blocking/yields and Core 1 low-priority artwork;
+       MSM6258 fast stream command 0x95 data-block ID addressing.
+  R22: normal MDX and same-folder PDX by pinned vgmM5 MDX driver, PSRAM
+       (no flash write/erase), FAT16 exact filename resolution for sibling PDX.
+  R23: YM3526 VGM command 0x5B using YM3812-compatible OPL core; correct
+       dual-chip YM2612+SN76489 output scaling; YM2612 operator, key-on,
+       CH3 special mode and DAC/CH6 FM fixes in tools/ym2612_fm_fix.py;
+       R23 build fix restores PcmBank::msmBlock() header.
+
+DATA / ENGINE
+  Audio generation at 44,100 Hz 16-bit, mono StopWatch speaker;
+  scratch/DJ ring and FIFO are shared across audio formats.
+  Core 0: decoder and FM/PSG/PCM generator task priority 2, with bounded
+  blocking delays to avoid starving CPU Idle. Core 1: audio playback task
+  priority 5 and speaker driver; UI draw in Arduino loop; artwork task
+  priority 1. Source: src/main.cpp.
+  MDX parsed in PSRAM; PDX's 96-sample header is parsed, compressed ADPCM
+  decoded into PSRAM (2.2 MiB ceiling); compressed/LZX MDX not supported.
+  Normal MDX + PDX in same directory; no auxiliary ROMs or copyrighted music
+  bundled. For ROM dependent VGM files additional source data can be needed.
+  Folder PNG (not guaranteed folder JPG/JPEG) is supported; embedded MP3
+  artwork is supported. No unverified JPG folder support claim.
+
+BUILD / TEST STATUS
+  2026-12-18: R23 host script RUN_VINYLM5_R23_HOST_TESTS.sh was
+  executed on this recovered source and returned exit 0, with R17-R23
+  regression checks PASS. Host tests are NOT proof of live audio fidelity.
+  User compiled R23 FIX1 and confirmed on-device playback, but no exact
+  compiled BIN/ELF/hash/readback report was supplied in this handoff.
+  The public source tree was reconstructed from the supplied FULL_SOURCE
+  and sequential patch ZIPs; the historical original binary is not committed.
+  PlatformIO tests/build should be run locally before modifying hardware.
+  Public flash wrapper requires VINYLM5_EXPECTED_MAC per target, and must
+  independently confirm live APP/partition/otadata before APP-only writing.
+  No author-side hardware session was performed in this repository update.
+
+KNOWN LIMITATIONS / RISKS
+  * Full YM2612/DAC/PSG audio-fidelity comparison and heavy-stream timing
+    remain open despite reported functional playback; watchdog risk under
+    worst case multi-chip VGZ/PCM tracks not exhaustively tested.
+  * YM3526 maps onto YM3812 OPL core; operator differences/accuracy may
+    remain. Verify noisy or mixed chip tracks with known good reference.
+  * MSM6295 bank switching and some VGM 0x90..0x95 stream combinations are
+    not complete for all recordings. YM2608 rhythm may need separate ROM.
+  * VGM and MDX sound chip codecs may not handle all formats/edge cases.
+  * Folder JPG/JPEG still not supported as fallback label (PNG is supported).
+  * compressed MDX/LZX and decoded PDX over 2.2 MiB are not supported.
+  * source-host tests vs real ESP32-S3 compile/time/memory are different.
+  * Public per-device flash scripts were generalized for privacy/safety;
+    that change has NOT itself been retested on physical hardware.
+  * README describes current user release. Historical 'variants/conta10770'
+    contains an older build; do not accidentally use it for R23.
+
+NEXT WORK — PRIORITY ORDER
+  1. Establish clean independent PlatformIO build from GitHub checkout,
+     with pinned/vendored upstream library and no manually overlaid ZIPs.
+  2. Run recent host test suites and obtain a normal R23 on-device report
+     (audio, USB MSC, volume, label, MDX+PDX, VGM mixed chip). No new
+     diagnostic-only runs unless needed for a real failure.
+  3. Regression-check YM2612 + SN76489 buzzing (Maximum Power), YM3526
+     Introduction ~ Main Theme, YM2151 + MSM6258 fast PCM (F.O.B. Boss),
+     and mixed ADPCM/DAC tracks. User-provided copyrighted tracks are NOT in
+     this repo; use user-owned files or redistributable fixtures only.
+  4. Fix any residual FM/PSG/PCM mixing overflow, starvation or decoder
+     corner cases; respect 44.1kHz playback and WDT/Core task budgets.
+  5. Improve per-chip coverage of YM2608/2610 rhythm/ADPCM, OPL, MSM6295
+     stream and ROM banking, Namco C140/C352 if real tracks reveal issues.
+  6. Add folder JPG/JPEG fallback without breaking working PNG/APIC behavior.
+  7. Reduce startup latency of massive SD folders without breaking startup
+     music/artwork synchronization or rapid file switching.
+  8. Add reproducible CI clean-build job and public unit tests while keeping
+     flash and live music volumes completely out of automated builds.
+
+MAINTAINER WORKFLOW
+  Read rule.txt + vinyl.txt + BUILD_AND_HANDOFF.txt, inspect git status, then
+  patch main or a feature branch with one coherent changeset. Record what
+  changed and what was observed, leaving hardware-unverified items explicit.
+  Preserve code ownership and third-party licenses. Do not force push.

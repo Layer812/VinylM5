@@ -2,10 +2,12 @@
 // Copyright (C) 2026 Layer812
 
 #include "music_flash.hpp"
+#include "media_selection.hpp"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <algorithm>
 #include <cstring>
+#include <strings.h>
 
 namespace musicflash {
 namespace {
@@ -26,8 +28,21 @@ bool nextCluster(uint16_t cl, uint16_t& next) {
 }
 }
 bool begin() {
- part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
- return part && part->size == 0xCF0000u && part->address == 0x310000u;
+ // Recognize the proven StopWatch FAT16 storage layout without changing its
+ // partition table. Legacy R11 SPIFFS-labelled raw FAT remains supported.
+ // Never treat arbitrary data partitions as writable USB media.
+ part = nullptr;
+ const esp_partition_t* fat = esp_partition_find_first(
+     ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
+ if (fat && fat->address == 0x320000u && fat->size == 0xAE0000u) {
+   part = fat;
+ } else {
+   const esp_partition_t* legacy = esp_partition_find_first(
+       ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+   if (legacy && legacy->address == 0x310000u && legacy->size == 0xCF0000u)
+     part = legacy;
+ }
+ return part != nullptr;
 }
 uint32_t capacityBytes(){return part?part->size:0;}
 bool rawRead(uint32_t addr, void* dst, uint32_t len) {
@@ -233,7 +248,7 @@ void buildFolderCatalog(){
 void buildTrackList(){
  trackN=0;currentTrack=0;
  scanDir(folders[currentFolder].cl,[&](const Entry& e){
-  if(!e.directory && e.size>0&&e.cl>=2 && hasExtension(e.name,"MP3") && trackN<kMaxTracks){
+  if(!e.directory && e.size>0&&e.cl>=2 && media::isAudio(e.name) && trackN<kMaxTracks){
    Track& tr=tracks[trackN++];strncpy(tr.filename,e.name,sizeof(tr.filename)-1);tr.filename[127]=0;tr.firstCluster=e.cl;tr.size=e.size;
   }
   return true;
@@ -297,7 +312,39 @@ bool loadFirstFolderPng(uint8_t*& buffer,uint32_t& size,uint16_t& width,uint16_t
 }
 FileSource::FileSource(){}
 FileSource::~FileSource(){close();}
-bool FileSource::open(const char*) { return openTrack(selectedTrack()); }
+bool FileSource::open(const char* path) {
+ // The selected song and its companion PDX are distinct FAT16 files.
+ // R22 previously ignored path and reopened the selected MDX for every PDX
+ // lookup, resulting in a corrupt PDX header. Keep current selection intact.
+ if (!part || !path || !*path || !trackN) return false;
+ if (strcmp(path, selectedTrack().filename) == 0) return openTrack(selectedTrack());
+ // Preserve older callers that use an absolute placeholder name for the
+ // currently selected track (R17 host fixture and legacy audio path).
+ if (path[0] == '/' && strchr(path+1, '/') == nullptr) return openTrack(selectedTrack());
+ // This reader serves the selected folder only. No directory traversal or
+ // changes to the selected song, FAT cache, NVS or USB MSC volume.
+ if (strchr(path, '/') || strchr(path, '\\')) return false;
+ Track sibling{};
+ bool found = false;
+ scanDir(folders[currentFolder].cl, [&](const Entry& entry) {
+   if (!entry.directory && entry.cl >= 2 && entry.size > 0 &&
+       strcasecmp(entry.name, path) == 0) {
+     strncpy(sibling.filename, entry.name, sizeof(sibling.filename)-1);
+     sibling.firstCluster=entry.cl;
+     sibling.size=entry.size;
+     found=true;
+     return false;
+   }
+   return true;
+ });
+ if (!found) return false;
+ const bool opened = openTrack(sibling);
+#if defined(ARDUINO)
+ if (opened) Serial.printf("VinylM5 R22 FAT PDX SIBLING FIX1: opened %s (%lu bytes)\n",
+                           sibling.filename, (unsigned long)sibling.size);
+#endif
+ return opened;
+}
 bool FileSource::openTrack(const Track& tr) {
  close(); if(!tr.size || tr.firstCluster<2)return false;
  const uint32_t clusterSize=clusterBytes();

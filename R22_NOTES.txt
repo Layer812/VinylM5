@@ -1,0 +1,10 @@
+VinylM5 R22 - MDX/PDX bridge (first hardware candidate)
+
+Source base: R21 MSM6258 FAST PCM FIX2 plus R21 WDT/Core FIX1.
+MDX driver: vgmM5 pinned revision a0a0f974... reused; downloaded at first build.
+PDX: PSRAM decode only, 2.2 MiB cap, no ESP flash writes or erases.
+MDX: ordinary/uncompressed MDX only for this first candidate; LZX compressed files fail closed.
+MDX and PDX must reside in the same SD or FAT16 directory.
+PDX is a companion resource, not a separate playable track.
+Use the R22 Windows CMD to fetch pinned core, build, validate binary, verify live APP and write APP ONLY.
+No external firmware build, hardware replay or CPU/WDT load test was possible here.

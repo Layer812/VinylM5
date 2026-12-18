@@ -22,6 +22,9 @@
 #include <SD.h>
 #include "sd_music.hpp"
 #include "media_selection.hpp"
+#include "vgm_player.hpp"
+#include "mdx_player.hpp"
+#include "vgz_source.hpp"
 #include <atomic>
 #include <cstring>
 #include <algorithm>
@@ -72,7 +75,10 @@ std::atomic<uint8_t> gMotorDuty{0};
 std::atomic<bool> gDecoderFinished{false};
 std::atomic<bool> gAutoAdvance{false};  // EOF request from audio owner, handled by UI task.
 std::atomic<bool> gAudioStarted{false};
+std::atomic<uint32_t> gAudioStartMs{0};
+std::atomic<uint32_t> gAcceptedPlayheadFrames{0};
 std::atomic<bool> gAudioError{false};
+std::atomic<bool> gVgmUnsupported{false};
 std::atomic<bool> gRateUnsupported{false};
 std::atomic<bool> gDemoMode{false};
 std::atomic<bool> gReady{false};
@@ -90,12 +96,15 @@ bool gFatStorage=false;
 bool gSdActive=false;
 uint16_t activeTrackCount() {return gSdActive?sdmusic::trackCount():
      (gFatStorage?musicflash::trackCount():1);}
-const char* activeTrackPath() {return gSdActive?sdmusic::selectedTrack().path:"/track.mp3";}
-bool activeFlac() {return gSdActive && sdmusic::selectedTrack().flac;}
+const char* activeTrackPath() {return gSdActive?sdmusic::selectedTrack().path:
+    (gFatStorage?musicflash::selectedTrack().filename:"/track.mp3");}
+bool activeFlac() {return gSdActive?sdmusic::selectedTrack().flac:
+    (gFatStorage&&media::isFlac(musicflash::selectedTrack().filename));}
+bool activeMdx() {return gSdActive?media::isMdx(sdmusic::selectedTrack().filename):
+    (gFatStorage&&media::isMdx(musicflash::selectedTrack().filename));}
+bool activeVgm() {return gSdActive?media::isVgm(sdmusic::selectedTrack().filename):
+    (gFatStorage&&media::isVgm(musicflash::selectedTrack().filename));}
 bool gUsbBoot=false;
-// Consumed boot-mode button holds must not become playback controls on release.
-bool gIgnoreBootBlueRelease=false;
-bool gIgnoreBootYellowRelease=false;
 bool gFormatArmed=false;
 bool gUsbIsReady=false;
 uint32_t gLastUsbDraw=0;
@@ -111,7 +120,8 @@ constexpr int kComposeCenter = kComposeSize / 2;
 M5Canvas gCenterFrame(&M5.Display);
 std::atomic<bool> gPaused{false};
 LabelVolumeGesture gLabelVolume;
-uint8_t gUserVolume = 85; // Runtime level; no on-screen volume overlay.
+uint8_t gUserVolume = 85; // Default; restore the last user selection from Preferences at boot.
+uint32_t gVolumeHudAtMs = 0; // 0 means the transient HUD is hidden.
 std::atomic<bool> gArtReady{false};
 // Becomes true only AFTER the completed ID3/folder label is composed and sent to AMOLED.
 // The audio owner waits on this release/acquire handshake before queuing any PCM.
@@ -280,7 +290,7 @@ void artworkTask(void*) {
     musicflash::FileSource fat;
     AudioFileSource* src=gSdActive ? static_cast<AudioFileSource*>(&sdSource) :
         (gFatStorage?static_cast<AudioFileSource*>(&fat):static_cast<AudioFileSource*>(&legacy));
-    if(!activeFlac() && src->open(activeTrackPath())){
+    if(!activeFlac() && !activeVgm() && !activeMdx() && src->open(activeTrackPath())){
       recordid3::read(*src,gId3);
       src->close();
       if(gId3.title[0])updateMetadata("Title",gId3.title);
@@ -310,6 +320,96 @@ void decoderTask(void*) {
   musicflash::FileSource fatSource;
   AudioFileSource* src=gSdActive?static_cast<AudioFileSource*>(&sdSource):
       (gFatStorage?static_cast<AudioFileSource*>(&fatSource):static_cast<AudioFileSource*>(&legacy));
+  if(activeMdx()) {
+    const char* path=activeTrackPath();
+    bool failed=false,good=false;
+    const bool repeat=playlistloop::repeatInDecoder(activeTrackCount());
+    do {
+      if(!src->open(path)){Serial.println("VinylM5 MDX: open failed");failed=true;break;}
+      if(!mdxplayer::open(*src,path)){
+        Serial.printf("VinylM5 MDX: %s\n",mdxplayer::error());
+        mdxplayer::close();src->close();failed=true;break;
+      }
+      uint32_t framesSinceIdle=0;
+      uint32_t frames=0;
+      int16_t sample=0;
+      while(true) {
+        const uint32_t queued=gFifoWrite.load(std::memory_order_acquire)
+                             -gFifoRead.load(std::memory_order_acquire);
+        if(queued>=kFifoFrames-kDecoderThrottleMargin) {vTaskDelay(1);continue;}
+        if(!mdxplayer::next(sample))break;
+        publishPcmFrame({sample,sample});++frames;
+        if(++framesSinceIdle==512u){framesSinceIdle=0;vTaskDelay(1);}
+      }
+      const bool playOk=!strcmp(mdxplayer::error(),"OK");
+      mdxplayer::close();
+      src->close();
+      if(!playOk||frames<4096u){failed=true;break;}
+      good=true;
+    }while(repeat);
+    gDecoderFinished.store(true,std::memory_order_release);
+    if(failed||!good){gAudioError.store(true,std::memory_order_release);gVgmUnsupported.store(true,std::memory_order_release);}
+    vTaskDelete(nullptr);return;
+  }
+  if(activeVgm()) {
+    const char* path=activeTrackPath();
+    const bool repeat=playlistloop::repeatInDecoder(activeTrackCount());
+    bool good=false, failed=false;
+    do {
+      if(!src->open(path)){failed=true;break;}
+      vgmpsg::Player player;
+      vgz::MemoryReader compressed;
+      const bool isVgz=media::endsWith(path,".vgz");
+      if(isVgz && !compressed.decode(*src)) {
+        Serial.printf("VinylM5 VGZ: %s\n",compressed.error());src->close();failed=true;break;
+      }
+      if(isVgz)src->close();
+      const bool opened=isVgz?player.open(compressed):player.open(*src);
+      if(!opened){if(!isVgz)src->close();failed=true;break;}
+      Serial.printf("VinylM5 R21 VGM: source=%s format=%s chip=%s clock=%lu Hz PCM=44100Hz frames=%lu (%.2fs)\n",
+        gSdActive?"SD":"USB-FAT16",isVgz?"VGZ":"VGM",player.chipName(),
+        (unsigned long)player.clockHz(),(unsigned long)player.declaredFrames(),
+        player.declaredFrames()/44100.0f);
+      // R21 WDT FIX1: PCM synths may be slower than realtime, so the FIFO
+      // may NEVER fill. A simple taskYIELD() cannot guarantee Core 0 Idle
+      // receives CPU; actually block this task once per 512 PCM frames.
+      // Audio output remains on Core 1 and continues from the PSRAM ring.
+      uint32_t framesSinceIdle = 0;
+      const bool isYm2612 = strcmp(player.chipName(), "YM2612") == 0;
+      // YM2612 six-channel FM is costly: avoid 1 ms blocking per 11.6 ms audio.
+      // Still block Core 0 regularly (at least once per ~93 ms of generated PCM).
+      const uint32_t yieldEvery = isYm2612 ? 4096u : 512u;
+      for (;;) {
+        const uint32_t queued=gFifoWrite.load(std::memory_order_acquire)
+                              -gFifoRead.load(std::memory_order_acquire);
+        if(queued>=kFifoFrames-kDecoderThrottleMargin){vTaskDelay(pdMS_TO_TICKS(1));continue;}
+        int16_t sample=0;
+        const auto status=isVgz?player.next(compressed,sample):player.next(*src,sample);
+        if(status==vgmpsg::Step::Sample){
+          publishPcmFrame({sample,sample});
+          if (++framesSinceIdle == yieldEvery) {
+            framesSinceIdle = 0;
+            vTaskDelay(1); // still a real scheduler block; feed Core 0 Idle/TWDT
+          }
+          continue;
+        }
+        if(status==vgmpsg::Step::Done){good=true;break;}
+        Serial.println(status==vgmpsg::Step::Unsupported ?
+           "VinylM5 VGM: unsupported chip/command" : "VinylM5 VGM: invalid stream");
+        failed=true;break;
+      }
+      src->close();
+      if(failed || player.generatedFrames()<4096) {failed=true;break;}
+      if(repeat)Serial.println("VinylM5 VGM: repeating track");
+    }while(repeat);
+    gDecoderFinished.store(true,std::memory_order_release);
+    if(failed || !good){
+      gVgmUnsupported.store(true,std::memory_order_release);
+      gAudioError.store(true,std::memory_order_release);
+    }
+    vTaskDelete(nullptr);
+    return;
+  }
   FastMp3Source fast(*src);
   AudioGeneratorMP3 mp3;
   AudioGeneratorFLAC flac;
@@ -358,7 +458,7 @@ void decoderTask(void*) {
       decodeError = true;
       break;
     }
-    Serial.printf("VinylM5: repeating single %s\n",activeFlac()?"FLAC":"MP3");
+    Serial.printf("VinylM5: repeating single %s\n",activeMdx()?"MDX":(activeVgm()?"VGM":(activeFlac()?"FLAC":"MP3")));
   }
   gDecoderFinished.store(true, std::memory_order_release);
   if (decodeError) {
@@ -393,12 +493,14 @@ void audioTask(void*) {
   static Stereo16 buffer[3][kAudioBlock]; // Speaker uses pointers, so triple-buffer lifetime.
   uint32_t blk = 0;
   uint32_t uiCounter = 0;
+  bool pendingSpeakerBlock = false;
   Stereo16 incoming[256];
   playlistloop::EofDrain eofDrain;
   while (true) {
     processTouchEvents();
     static bool wasPaused=false;
     if(gPaused.load(std::memory_order_acquire)){
+      pendingSpeakerBlock=false;
       eofDrain.reset();
       if(!wasPaused){M5.Speaker.stop(uint8_t(0));wasPaused=true;}
       gMotorDuty.store(0,std::memory_order_release);
@@ -426,6 +528,7 @@ void audioTask(void*) {
       const bool pcmPrimed = gRing->newest() > 4096;
       const bool artworkOnScreen = gArtVisible.load(std::memory_order_acquire);
       if (startupgate::canStartPlayback(pcmPrimed, artworkOnScreen)) {
+        gAudioStartMs.store(millis(), std::memory_order_release);
         gAudioStarted.store(true, std::memory_order_release);
         Serial.printf("VinylM5 R11 START: art drawn, PCM primed, art load %lu ms\n",
                       (unsigned long)gArtworkElapsedMs.load());
@@ -435,12 +538,19 @@ void audioTask(void*) {
       vTaskDelay(pdMS_TO_TICKS(1));
       continue;
     }
-    gEngine->render(buffer[blk], kAudioBlock);
+    // Retain a rendered block until M5Unified accepts it. Discarding an
+    // unsuccessful playRaw request skipped 128 samples and made notes vanish.
+    if (!pendingSpeakerBlock) {
+      gEngine->render(buffer[blk], kAudioBlock);
+      pendingSpeakerBlock = true;
+    }
     if (!M5.Speaker.playRaw(&buffer[blk][0].l, kAudioBlock * 2, kSampleRate, true, 1, 0, false)) {
       gSpeakerQueueFailures.fetch_add(1, std::memory_order_relaxed);
       vTaskDelay(pdMS_TO_TICKS(1));
       continue;
     }
+    pendingSpeakerBlock = false;
+    gAcceptedPlayheadFrames.store(static_cast<uint32_t>(gEngine->positionQ16() >> 16), std::memory_order_release);
     // Observe the post-render playhead *after* the speaker accepted this PCM.
     // The existing ScratchEngine clamps at newest()-3, so a raw seek-beyond-
     // EOF test would never fire. Pauses and scratches reset the drain counter.
@@ -540,6 +650,16 @@ void drawPlatterFrame() {
   gLabel.pushRotateZoom(&gCenterFrame,
     float(kComposeCenter),float(kComposeCenter),
     float(phase)*(360.0f/kPhaseUnits),1.0f,1.0f,kTransparency);
+  // Keep the record artwork unobstructed at rest; only show the temporary
+  // volume readout after a recognized touch gesture.
+  if (gVolumeHudAtMs != 0 && uint32_t(millis()-gVolumeHudAtMs)<1700u) {
+    gCenterFrame.fillRoundRect(kComposeCenter-70,kComposeCenter+27,140,38,9,rgb565(12,16,19));
+    gCenterFrame.drawRoundRect(kComposeCenter-70,kComposeCenter+27,140,38,9,rgb565(151,155,158));
+    gCenterFrame.setFont(&fonts::Font4);
+    gCenterFrame.setTextSize(1);
+    gCenterFrame.setTextColor(rgb565(248,247,231));
+    gCenterFrame.drawString(String("VOL ")+String(gUserVolume),kComposeCenter,kComposeCenter+46);
+  }
   // Do not claim 100% ready before the artwork is on-screen. While parsing
   // JPEG/PNG, show an indeterminate animated bar instead of PCM percent.
   if(!gAudioStarted.load(std::memory_order_acquire)){
@@ -550,7 +670,8 @@ void drawPlatterFrame() {
     gCenterFrame.setTextSize(1);
     gCenterFrame.setTextColor(rgb565(255,242,196));
     gCenterFrame.drawString(!parsed ? "LOADING ART..." :
-                            !drawn ? "DRAWING LABEL..." : "LOADING AUDIO...",
+                            !drawn ? "DRAWING LABEL..." :
+                            gVgmUnsupported.load(std::memory_order_acquire) ? (activeMdx()?"MDX NOT SUPPORTED":"VGM CHIP UNSUPPORTED") : "LOADING AUDIO...",
                             kComposeCenter,kComposeCenter+23);
     gCenterFrame.drawRoundRect(kComposeCenter-47,kComposeCenter+51,94,7,3,rgb565(148,148,148));
     if (!drawn) {
@@ -638,7 +759,7 @@ void usbModeSetup(){
     return;
   }
   gUsbIsReady=usbmusic::begin();
-  if(gUsbIsReady) usbScreen("VinylM5 USB","COPY MP3 IN WINDOWS","EJECT / HOLD CENTER");
+  if(gUsbIsReady) usbScreen("VinylM5 USB","COPY MP3 FLAC VGM VGZ","EJECT / HOLD CENTER");
   else usbScreen("USB ERROR","USB OTG NOT READY","HOLD CENTER TO EXIT");
 }
 void usbModeTick(){
@@ -681,7 +802,7 @@ void usbModeTick(){
         const bool ok=musicflash::formatFAT16();
         gUsbIsReady=ok && usbmusic::begin();
         usbScreen(gUsbIsReady?"VinylM5 USB":"FORMAT ERROR",
-          gUsbIsReady?"COPY MP3 IN WINDOWS":"HOLD CENTER TO EXIT",
+          gUsbIsReady?"COPY MP3 FLAC VGM VGZ":"HOLD CENTER TO EXIT",
           gUsbIsReady?"EJECT / HOLD CENTER":"CHECK FLASH");
       }
     }
@@ -736,35 +857,13 @@ void setup() {
   // the stale persistent R6 USB flag on the first R7 boot (usbver != 7).
   if(prefs.begin("vinyl",false)) {
     gUsbBoot=prefs.getUChar("usbver",0)==7 && prefs.getBool("usb",false);
+    gUserVolume = std::min<uint8_t>(200, prefs.getUChar("volume", 85));
     prefs.putBool("usb",false);
     prefs.end();
   }
+  Serial.printf("VinylM5 VOL RESTORED: %u\n", unsigned(gUserVolume));
   if(gUsbBoot){usbModeSetup();return;}
-  // Boot-held BLUE/right BtnB selects B/A compatibility, remembered in NVS.
-  // Boot-held YELLOW/left BtnA restores official C. No direct button GPIO writes.
-  M5.update();
-  delay(45);
-  M5.update();
-  const bool blueAtBoot=M5.BtnB.isPressed();
-  const bool yellowAtBoot=M5.BtnA.isPressed();
-  gIgnoreBootBlueRelease=blueAtBoot;
-  gIgnoreBootYellowRelease=yellowAtBoot;
-  sdautodetect::Mode sdMode=sdautodetect::Mode::OfficialC;
-  Preferences sdHardware;
-  if(sdHardware.begin("vinyl_sd_hw",false)) {
-    const uint8_t saved=sdHardware.getUChar("mode",0);
-    sdMode=sdautodetect::selectMode(sdautodetect::decodeMode(saved),blueAtBoot,yellowAtBoot);
-    if(static_cast<uint8_t>(sdMode)!=saved && sdHardware.putUChar("mode",static_cast<uint8_t>(sdMode))!=1)
-      Serial.println("VinylM5 SD: WARNING mode save failed");
-    sdHardware.end();
-  } else {
-    sdMode=sdautodetect::selectMode(sdautodetect::Mode::OfficialC,blueAtBoot,yellowAtBoot);
-    Serial.println("VinylM5 SD: WARNING NVS unavailable; mode not persistent");
-  }
-  Serial.printf("VinylM5 SD: MODE=%s blue=%u yellow=%u\n",
-    sdMode==sdautodetect::Mode::OfficialC?"C/OFFICIAL":"B/A/COMPAT",
-    unsigned(blueAtBoot),unsigned(yellowAtBoot));
-  bootScreen(sdMode==sdautodetect::Mode::OfficialC?"SD: TYPE C":"SD: TYPE B/A");
+  bootScreen("LOADING...");
   Serial.println("VinylM5 R11: first visible frame drawn");
   gCx = w / 2; gCy = h / 2;
   gRadius = ((w < h) ? w : h) / 2 - 17;
@@ -794,7 +893,7 @@ void setup() {
   Serial.println("VinylM5 R11: turntable drawn");
   // R11 display path above is unchanged. Only now may we touch the SD SPI bus.
   // A missing card MUST have no effect on the existing internal Flash player.
-  bool sdMounted=sdmusic::begin(sdMode);
+  bool sdMounted=sdmusic::begin();
   Preferences sdSelection;
   uint8_t sdFolder=0; uint16_t sdTrack=0;
   if(sdSelection.begin("vinyl_sd",true)){
@@ -818,15 +917,18 @@ void setup() {
   const bool hasMp3=gSdActive||fatHasMp3||legacyHasMp3;
   gDemoMode.store(!hasMp3,std::memory_order_release);
   if(gSdActive){
+    if(activeVgm()||activeMdx())strncpy(gArtist,activeMdx()?"MDX / PDX":"VGM CHIP",sizeof(gArtist)-1);
     strncpy(gTitle,sdmusic::selectedTrack().filename,sizeof(gTitle)-1);
     gTitle[sizeof(gTitle)-1]=0;
     Serial.printf("VinylM5 SD: %s, track %u/%u, codec=%s\n", sdmusic::folderName(),
-      unsigned(sdmusic::trackIndex()+1),unsigned(sdmusic::trackCount()),activeFlac()?"FLAC":"MP3");
+      unsigned(sdmusic::trackIndex()+1),unsigned(sdmusic::trackCount()),activeMdx()?"MDX":(activeVgm()?"VGM":(activeFlac()?"FLAC":"MP3")));
   }else if(fatHasMp3){
+    if(activeVgm()||activeMdx())strncpy(gArtist,activeMdx()?"MDX / PDX":"VGM CHIP",sizeof(gArtist)-1);
     strncpy(gTitle,musicflash::selectedTrack().filename,sizeof(gTitle)-1);
     gTitle[sizeof(gTitle)-1]=0;
-    Serial.printf("VinylM5 CATALOG: %s, track %u/%u, FAT cached\n",musicflash::folderName(),
-     unsigned(musicflash::trackIndex()+1),unsigned(musicflash::trackCount()));
+    Serial.printf("VinylM5 CATALOG: %s, track %u/%u, USB FAT16, codec=%s\n",musicflash::folderName(),
+     unsigned(musicflash::trackIndex()+1),unsigned(musicflash::trackCount()),
+     activeMdx()?"MDX":(activeVgm()?"VGM":(activeFlac()?"FLAC":"MP3")));
   }else if(legacyHasMp3){strncpy(gTitle,"track.mp3",sizeof(gTitle)-1);}
   else {
     strncpy(gTitle,"DEMO TRACK",sizeof(gTitle)-1);
@@ -853,16 +955,23 @@ void setup() {
   M5.Speaker.setVolume(gUserVolume);
   M5.Power.setVibration(0);
   if (xTaskCreatePinnedToCore(audioTask, "vinyl-audio", 6144, nullptr, 5, nullptr, 1) != pdPASS ||
-      xTaskCreatePinnedToCore(decoderTask, "vinyl-mp3", gSdActive?8192:6144, nullptr, 2, nullptr, 0) != pdPASS) {
+      xTaskCreatePinnedToCore(decoderTask, "vinyl-mp3", (((activeVgm() && media::endsWith(activeTrackPath(),".vgz")) || activeMdx()))?12288:(gSdActive?8192:6144), nullptr, 2, nullptr, 0) != pdPASS) {
     failScreen("TASK ERROR");
     return;
   }
-  if(hasMp3 && xTaskCreatePinnedToCore(artworkTask,"vinyl-art",6144,nullptr,1,nullptr,0)!=pdPASS){
+  // Artwork *loading* joins the display/UI on Core 1, lower priority than
+  // the speaker (6) and audio/scratch owner (5). Display composition remains
+  // exclusively in loop() on Core 1; artworkTask itself never draws to LCD.
+  if(hasMp3 && xTaskCreatePinnedToCore(artworkTask,"vinyl-art",6144,nullptr,1,nullptr,1)!=pdPASS){
     Serial.println("VinylM5 R11 WARNING: artwork task unavailable; using default label");
     // Do not deadlock startup if artwork task allocation fails.
     gMetaRevision.fetch_add(1,std::memory_order_release);
     gArtReady.store(true,std::memory_order_release);
   }
+  Serial.println("VinylM5 R21 WDT FIX1: PCM decode core0 yields by blocking; artwork core1 low-priority");
+  Serial.println("VinylM5 R21 MSM6258 FAST-PCM FIX2: VGM 0x95 bank-index stream support");
+  Serial.println("VinylM5 R22 MDX: pinned vgmM5 driver, PDX PSRAM, NO flash writes");
+  Serial.println("VinylM5 R23 YM3526+PSG MIX: OPL enabled, dual FM/PSG gain corrected");
   gReady.store(true, std::memory_order_release);
   // The whole-card index is NO LONGER a prerequisite for playback. A
   // low-priority task builds/refreshes the cache only after playback starts.
@@ -933,14 +1042,10 @@ void loop() {
     gPaused.store(!gPaused.load(std::memory_order_acquire),std::memory_order_release);
   }
   if (leftClicks.singleDue(keyNow)) changeTrackOrFolder(true);
-  if (gIgnoreBootBlueRelease) {
-    if (!M5.BtnB.isPressed()) gIgnoreBootBlueRelease=false;
-  } else if (M5.BtnB.wasReleased() && rightClicks.onRelease(keyNow)) {
+  if (M5.BtnB.wasReleased() && rightClicks.onRelease(keyNow)) {
     changeTrackOrFolder(false);       // RIGHT double: next sequential track
   }
-  if (gIgnoreBootYellowRelease) {
-    if (!M5.BtnA.isPressed()) gIgnoreBootYellowRelease=false;
-  } else if (M5.BtnA.wasReleased() && leftClicks.onRelease(keyNow)) {
+  if (M5.BtnA.wasReleased() && leftClicks.onRelease(keyNow)) {
     changeTrackOrFolder(false,true);  // LEFT double: random in same folder
   }
   static bool wasPressed = false;
@@ -948,22 +1053,36 @@ void loop() {
   static uint32_t lastSampleTime = 0;
   static int lastX = -1, lastY = -1;
   auto touch = M5.Touch.getDetail();
-  // Upper/lower parts of the printed label are invisible volume buttons.
-  // A click is <=300ms with <=12px displacement; scratches never count.
+  // Invisible left/right and upper/lower label taps adjust volume.
+  // Keep the spindle and the outer scratch grooves exclusive to their actions.
   const auto volumeAction = gLabelVolume.update(touch.isPressed(),
       touch.x, touch.y, millis(), gCx, gCy);
   if (volumeAction != LabelVolumeGesture::Action::None) {
     constexpr int kVolumeStep = 12;
     const int value = int(gUserVolume) +
         (volumeAction == LabelVolumeGesture::Action::Up ? kVolumeStep : -kVolumeStep);
-    gUserVolume = static_cast<uint8_t>(std::max(0, std::min(200, value)));
-    M5.Speaker.setVolume(gUserVolume);
-    // Deliberately no visual overlay and no synchronous NVS write here.
+    const uint8_t selectedVolume = static_cast<uint8_t>(std::max(0, std::min(200, value)));
+    if (selectedVolume != gUserVolume) {
+      gUserVolume = selectedVolume;
+      M5.Speaker.setVolume(gUserVolume);
+      // Track/folder changes reboot the device. Persist the user's one-step
+      // volume selection so every format resumes at the same master level.
+      Preferences volumePrefs;
+      if (volumePrefs.begin("vinyl", false)) {
+        volumePrefs.putUChar("volume", gUserVolume);
+        volumePrefs.end();
+      }
+    }
+    gVolumeHudAtMs = millis() ? millis() : 1;
+    Serial.printf("VinylM5 VOL: %u /200, speaker=%u, input=%s\n",
+      unsigned(gUserVolume), unsigned(M5.Speaker.getVolume()),
+      volumeAction == LabelVolumeGesture::Action::Up ? "+" : "-");
+    // No NVS write, no audio task restart and no VGM/FM core changes.
   }
   // Only the centre-label hub long press enters USB mode.
   static uint32_t centerSince=0;
   const int ddx=int(touch.x)-gCx, ddy=int(touch.y)-gCy;
-  // USB entry is the spindle HUB only. Label quadrants remain volume keys.
+  // USB entry is the spindle HUB only. Label gestures remain volume keys.
   const bool centerTouch=touch.isPressed() && ddx*ddx+ddy*ddy<27*27;
   if(centerTouch){if(!centerSince)centerSince=millis();
     if(millis()-centerSince>=900)requestUsbMode();
@@ -1048,14 +1167,21 @@ void loop() {
     lastReport = millis();
     const uint32_t fifoCount = gFifoWrite.load(std::memory_order_acquire) - gFifoRead.load(std::memory_order_acquire);
     Serial.printf("VinylM5 R11 mode=%s pcm=%lu fifo=%lu/16384 touchMove=%lu touchDrop=%lu touchQueueMaxUs=%lu touchGapMaxUs=%lu speakerQueueFail=%lu decodeFinished=%d mp3RateError=%d\n",
-                  gSdActive?(activeFlac()?"SD-FLAC":"SD-MP3"):(gDemoMode.load()?"DEMO":"FLASH-MP3"), static_cast<unsigned long>(gDecodedPcmFrames.load()),
+                  gSdActive?(activeVgm()?"SD-VGM":(activeFlac()?"SD-FLAC":"SD-MP3")):(gDemoMode.load()?"DEMO":(gFatStorage?(activeVgm()?"USB-VGM":(activeFlac()?"USB-FLAC":"USB-MP3")):"FLASH-MP3")), static_cast<unsigned long>(gDecodedPcmFrames.load()),
                   static_cast<unsigned long>(fifoCount), static_cast<unsigned long>(gTouchMoveCount.exchange(0)),
                   static_cast<unsigned long>(gTouchDropCount.load()), static_cast<unsigned long>(gMaxTouchQueueAgeUs.exchange(0)),
                   static_cast<unsigned long>(gTouchGapMaxUs.exchange(0)),
                   static_cast<unsigned long>(gSpeakerQueueFailures.load()), static_cast<int>(gDecoderFinished.load()),
                   static_cast<int>(gRateUnsupported.load()));
+    if(activeVgm() && gAudioStarted.load(std::memory_order_acquire)){
+      const uint32_t wallMs = millis()-gAudioStartMs.load(std::memory_order_acquire);
+      const uint32_t frames = gAcceptedPlayheadFrames.load(std::memory_order_acquire);
+      Serial.printf("VinylM5 VGM CLOCK: wallMs=%lu playMs=%lu acceptedFrames=%lu\n",
+        (unsigned long)wallMs, (unsigned long)((uint64_t(frames)*1000u)/kSampleRate),
+        (unsigned long)frames);
+    }
     sdmusic::printStatus(); // Cached boot scan; visible even when monitor connects late.
-    if (gAudioError.load()) Serial.println("VinylM5 ERROR: MP3 decoder failed; check /track.mp3 and 44100Hz input.");
+    if (gAudioError.load()) Serial.println("VinylM5 ERROR: decoder failed or unsupported VGM chip; use supported VGM/VGZ chip or MP3/FLAC.");
   }
   delay(1);
 }

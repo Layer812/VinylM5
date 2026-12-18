@@ -1,0 +1,16 @@
+VinylM5 R23 BUILD FIX1 (COM16)
+
+R23 updated include/vgm_player.hpp, but its ZIP omitted the matching
+include/vgm_pcm_bank.hpp from R21 FAST-PCM FIX2 / R22.
+This patch adds the existing known-good header, implementing PcmBank::msmBlock,
+its index metadata, and associated 0x04 block bookkeeping. No other source changes.
+
+Overlay into existing VinylM5_R19_VGZ_MULTI_DEV then run:
+RUN_VINYLM5_R23_BUILD_FIX1_APP_ONLY_COM16.cmd COM16
+
+Protection: delegates to the existing R23 -> R22 safe APP-ONLY runners.
+No manual erase; preserve FAT16/music/NVS/partition/otadata.
+
+HOST TESTS: reproduced the exact missing-method compiler error with old R21 header,
+then confirmed compiling and running R21 MSM95 test with restored header.
+R23 host regression suite PASS. ESP32-S3 build and physical playback untested here.

@@ -1,6 +1,6 @@
 # Third-party libraries / 外部ライブラリ
 
-This repository does not vendor its external library dependencies. PlatformIO retrieves them according to `platformio.ini`. Each dependency remains under its respective upstream license.
+The pinned vgmM5 synthesis and MDX/PDX source files are included in this repository for reproducibility. PlatformIO downloads the external framework and M5 libraries defined by `platformio.ini`. Each component remains subject to its original license.
 
 | Library | License | Upstream |
 | --- | --- | --- |
@@ -14,3 +14,13 @@ This repository does not vendor its external library dependencies. PlatformIO re
 The GPL-3.0-or-later license in this repository covers the VinylM5 source code. Third-party notices and license requirements are not replaced by the project license. Cover artwork (`vin.gif`) is not included in the source-code license and remains subject to its creator's rights.
 
 外部ライブラリは各配布元のライセンスに従います。`vin.gif` はソースコードのGPLライセンス対象外です。
+
+## Pinned source components
+
+| Component | Source and license notes | Upstream |
+| --- | --- | --- |
+| vgmM5lib FM/PSG/PCM synthesis cores | Pinned commit `a0a0f974dec0a6f673646512f2eafa2b5e51e602`; consult upstream original notices (mixed origins) | https://github.com/Layer812/vgmM5 |
+| vgmM5 MDX/PDX driver (`src/mdx_core/`) | Same pinned commit; consult upstream source copyright and notices | https://github.com/Layer812/vgmM5 |
+| `vgz_puff.cpp` (Mark Adler puff) | zlib license as found in the original source | https://github.com/Layer812/vgmM5/blob/main/cardputer/src/puff.cpp |
+
+Third-party source notices must be preserved. No musical recordings, copyrighted game assets or ROMs from user-submitted examples are bundled with the source. The small generated SN76489 demonstration is part of the development fixtures.

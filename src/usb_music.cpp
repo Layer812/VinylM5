@@ -26,10 +26,11 @@ bool dirty=false;
 std::atomic<uint32_t> lastWriteMs{0};
 bool flushLocked() {
  if(!dirty)return true;
- const auto* part=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_DATA_SPIFFS,"spiffs");
- if(!part || cachedSector>=part->size)return false;
- if(esp_partition_erase_range(part,cachedSector,4096)!=ESP_OK)return false;
- if(esp_partition_write(part,cachedSector,cache,4096)!=ESP_OK)return false;
+ // Use exactly the partition selected by musicflash::begin() on this device.
+ // The USB cache is already a whole 4KiB aligned erase sector.
+ if(cachedSector>=musicflash::capacityBytes() ||
+    4096u>musicflash::capacityBytes()-cachedSector ||
+    !musicflash::rawWrite(cachedSector,cache,4096))return false;
  dirty=false;return true;
 }
 bool loadLocked(uint32_t base){

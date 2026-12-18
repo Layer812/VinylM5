@@ -1,0 +1,16 @@
+VinylM5 R23: YM3526 OPL support and YM2612+SN76489 buzz correction
+
+BASE: R22 MDX/PDX and R22 FAT16 PDX fix, with R22 YM2612 FM FIX1.
+Changes:
+- YM3526 (OPL) header offset 0x54 and VGM 0x5B routed to the existing vgmM5 YM3812 OPL2-compatible core. Waveform selection not enabled in OPL mode.
+- Correct only mixed FM+SN songs: raw SN76489 mono is /8 relative to the already /8-folded FM bridge, before existing active-chip divisor. SN-only, FM-only, YM2151, MP3, MDX remain unchanged.
+- YM2612 WDT block once per 4096 generated frames; other chips once per 512 frames. It still performs actual vTaskDelay(1) for Core0 idle.
+- No change to FAT16, USB, SD, NVS, artwork, volume, MDX/PDX, or flash layout.
+
+Verified host tests: R17-R23 regression PASS, synthetic FM+SN mixer PASSED, real provided VGMs command decode PASS. Actual FM sound and device compilation NOT verified.
+User-supplied music files are NOT included in this patch.
+
+Extract into F:\build\tmp, then:
+call "F:\build\tmp\VinylM5_R19_VGZ_MULTI_DEV\RUN_VINYLM5_R23_YM3526_YM2612_NOISE_FIX1_APP_ONLY_COM16.cmd" COM16
+
+The wrapper delegates to the existing R22 YM2612 FM FIX1 + R22 read-only device verification and APP-only flashing. NO ERASE, no storage or partition writes.

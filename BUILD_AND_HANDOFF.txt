@@ -1,0 +1,65 @@
+VinylM5 R23 INDEPENDENT HANDOFF — BUILD, SOURCE PROVENANCE, SAFETY
+Updated 2026-12-18. User source of truth: rule.txt and vinyl.txt.
+
+1. SOURCE TREE / COMPILE
+   Root is this repository checkout; avoid historical ZIP overlays.
+   Current PlatformIO environment: vinylm5_vgm_work.
+   One-command Windows build (no flash):
+     RUN_VINYLM5_R23_BUILD_ONLY.cmd
+   Or equivalent commands (build ONLY; no COM/Flash access):
+     cd <VinylM5 repository checkout>
+     python tools/fetch_vgm_core.py
+     python tools/fetch_mdx_core.py
+     python tools/ym2612_fm_fix.py
+     pio run -e vinylm5_vgm_work
+   Vendored core snapshots and their .vinyl_*_commit markers make fetch
+   scripts reuse the exact included pinned sources without network requests.
+   Do not delete or update these markers separately from their source trees.
+   Build should not flash until the user explicitly chooses a device.
+
+2. OPTIONAL LIVE APP-ONLY FLASH (NEVER REQUIRED TO BUILD)
+   The historical R23 wrapper remains
+     RUN_VINYLM5_R23_BUILD_FIX1_APP_ONLY_COM16.cmd <COM_PORT>
+   The public helper deliberately does not contain a private device MAC.
+   Set VINYLM5_EXPECTED_MAC locally to the physically verified target MAC
+   before using an APP-only flash wrapper. The script checks live ESP32-S3
+   identity, actual partition map and otadata, target app and firmware fit;
+   it refuses unexpected changes. COM16 was a developer port, NOT a fixed
+   identity. Do NOT use erase_flash or write a partition/bootloader/NVS/etc.
+   Source compilation can use the included partitions.csv solely as build
+   input. It is NOT an instruction to flash that table to a board.
+
+3. ORIGIN OF CURRENT R23 TREE
+   VinylM5_R21_PCM_MULTI_CHIP_FULL_SOURCE.zip
+   + VinylM5_R21_WDT_CORES_FIX1_COM16.zip
+   + VinylM5_R21_MSM6258_FAST_PCM_FIX2_COM16.zip
+   + VinylM5_R22_MDX_PDX_PS_ONLY_PATCH_COM16.zip
+   + VinylM5_R22_PDX_FAT16_STABILITY_FIX1_COM16.zip
+   + VinylM5_R22_YM2612_FM_SLOT_DAC_FIX1_COM16.zip
+   + VinylM5_R23_YM3526_YM2612_PSG_NOISE_FIX1_COM16.zip
+   + VinylM5_R23_BUILD_FIX1_MSMBLOCK_COM16.zip
+   In that sequence, later files overwrite earlier files. The GitHub source
+   checkout is the intended next starting point; old local ZIPs are not
+   dependencies once the tree is published.
+
+4. UPSTREAM PINNED CODE (INCLUDED IN GIT CHECKOUT)
+   Layer812/vgmM5 revision a0a0f974dec0a6f673646512f2eafa2b5e51e602:
+   lib/vgmM5lib/library.json and lib/vgmM5lib/src/{FM,PCM,PSG,SSG,SCC,
+   YM2413 sources} per tools/fetch_vgm_core.py;
+   src/mdx_core/{MDX/PDX parser, driver, ADPCM, timer, FM headers/sources}
+   per tools/fetch_mdx_core.py;
+   src/vgz_puff.cpp from cardputer/src/puff.cpp.
+   Project-owned YM2612 patch tools/ym2612_fm_fix.py is applied after fetch.
+   Source/third-party rights in THIRD_PARTY_LICENSES.md.
+
+5. PUBLIC CONTENTS
+   Keep README.md short and user-facing. Put device safety, backlog and
+   unverified issues here or in vinyl.txt. Do not publish personal device
+   MAC addresses, partition dumps, user-supplied recordings, firmware BIN,
+   proprietary ROMs, caches or local secrets. Leave original License.
+
+6. REGRESSION CHECKPOINT
+   2026-11-18 dialogue: user confirmed VGM and MDX are playable after
+   R23 BUILD FIX1. Also earlier confirmed USB drive and PNG folder label.
+   Do not claim full chip coverage, flawless DAC/PCM, or all PDX files proven.
+   Real device is the arbiter; host PASS is different from audio fidelity.

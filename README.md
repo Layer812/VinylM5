@@ -67,9 +67,9 @@ microSDは**FAT32**を使用します。NTFS・exFATは読み込めません。�
 
 ### ソースからインストール（Windows / PlatformIO）
 
-GitHubに掲載されているソースから開発する場合は、`platformio.ini` の設定と対象機種を確認してください。公開済みソースとWebBurner版の更新時期が異なる場合があります。
+R23までのソースコードと音源・MDXドライバをGitHubに収録しています。WindowsのPlatformIO環境で `RUN_VINYLM5_R23_BUILD_ONLY.cmd` を実行すると、デバイスへ書き込まずビルドできます。
 
-既存の書き込みスクリプトはAPP領域を確認してアプリケーションのみを書き込みます。ブートローダー、パーティション表、保存済み音楽データを消去しない運用を推奨します。
+開発引き継ぎには [`rule.txt`](rule.txt)、[`vinyl.txt`](vinyl.txt)、[`BUILD_AND_HANDOFF.txt`](BUILD_AND_HANDOFF.txt) を参照してください。書き込みは対象機を確認したAPP-ONLY方式に限り、ブートローダー、パーティション表、保存済み音楽データは変更しません。
 
 
 ---
@@ -129,7 +129,7 @@ Normal boot probes **C only**. Hold **blue/right (BtnB)** at boot to switch to *
 
 Use a **FAT32** microSD card (not NTFS or exFAT). Playback starts from the previous folder while the remaining directory catalog is loaded in the background.
 
-For source development, check `platformio.ini` and verify that the source version matches your target hardware. The public source snapshot may differ from the current WebBurner build. Use the supplied APP-only flashing procedure to protect the existing bootloader, partition table and music storage.
+The full R23 source tree, including pinned sound synthesis and MDX driver sources, is in this repository. Run `RUN_VINYLM5_R23_BUILD_ONLY.cmd` in a Windows PlatformIO environment to build without flashing. For developer handoff, see [`rule.txt`](rule.txt), [`vinyl.txt`](vinyl.txt) and [`BUILD_AND_HANDOFF.txt`](BUILD_AND_HANDOFF.txt). Flashing must remain APP-only after verifying the actual target; never overwrite the music storage, bootloader or partition table.
 
 
 ---

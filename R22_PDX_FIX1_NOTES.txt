@@ -1,0 +1,13 @@
+VinylM5 R22 FAT16 PDX SIBLING FIX1
+
+Fixes MDX+PDX playback from USB FAT16: the FileSource previously ignored
+requested sibling PDX filenames and always reopened the currently selected MDX.
+Now opens a named file in the selected folder, without changing selection.
+Unchanged: MSC/FAT16 writes and format, NVS/volume, UI, VGM/VGZ/FM/PCM cores,
+core affinities and WDT policy, PSRAM PDX decode.
+No user-provided music files distributed.
+
+One-command: expand patch over F:\build\tmp, then run
+ RUN_VINYLM5_R22_MDX_PDX_APP_ONLY_COM16.cmd COM16
+
+Host regression tests pass; ESP32 build and physical playback unverified.

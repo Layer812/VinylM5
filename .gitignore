@@ -10,3 +10,8 @@ build/
 __pycache__/
 .DS_Store
 Thumbs.db
+
+# Local device identity and probe output must never be committed.
+.vinylm5_device_probed.json
+.vinylm5_expected_mac
+partitions_device_generated.csv

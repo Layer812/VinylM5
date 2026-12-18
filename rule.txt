@@ -1,0 +1,41 @@
+VinylM5 DEVELOPMENT RULES R1.0
+Updated: 2026-12-18 JST
+Repository: https://github.com/Layer812/VinylM5
+
+1. At the start of each development session, read this file, vinyl.txt,
+   BUILD_AND_HANDOFF.txt and README.md from the current main branch.
+   The repository source and pinned dependency revision are authoritative;
+   do not silently substitute independent emulator/sound-engine sources.
+2. User-visible behavior, real-hardware confirmations and device safety take
+   precedence over speculative host assertions. Never label an untested
+   feature as physically verified. Do not make the user repeat diagnostics
+   or switch files without necessity.
+3. Preserve: StopWatch 468x468 record UI, responsive scratch, temporary volume
+   indicator (no permanent +/-), PNG artwork, USB MSC FAT16 music volume,
+   microSD support, music files, volume stored across reboots, YM2151/VGZ,
+   VGM and MDX playback already reported working on device.
+4. Use the existing M5Unified 0.2.25 / M5GFX 0.2.33 combination and pinned
+   vgmM5 core until a separately tested replacement is accepted. StopWatch
+   BOARD_ID=30, ESP32-S3, native USB MSC mode 0, qio_opi PSRAM.
+5. Core 0 owns sound synthesis/decode; Core 1 handles audio queue, display
+   and low-priority artwork. Protect audio priority over SD metadata.
+   When a synthesis path can run continuously, allow the Idle task to run;
+   taskYIELD() alone is not a watchdog cure.
+6. For device flashing: APP-ONLY into the actual currently selected APP
+   after reading and validating the target's live partition table/otadata.
+   No erase_flash, no writes to bootloader, partition table, NVS, storage,
+   music FAT16, OTA selector, or microSD. If target is ambiguous, STOP.
+   No hardcoded historical OTA slot, offset or device MAC in public source.
+   A local, explicit VINYLM5_EXPECTED_MAC is required by the public flash
+   helper. Do not log/share the MAC in the repo.
+7. Never flash or erase any partition while loading MDX/PDX: PDX is decoded
+   into PSRAM and must gracefully fail if out of memory. ROM/PDX data is not
+   included in this repository.
+8. No force push. Do not change other repositories/branches without approval.
+   Update text handoff files with implemented features, unverified risks,
+   tests, links and next work on every meaningful source change.
+9. Public README is for users, without internal debugging narratives. Place
+   development notes, exact command instructions and backlog in vinyl.txt
+   and BUILD_AND_HANDOFF.txt.
+10. Protect copyright and provenance for vgmM5, MDX/PDX, zlib puff and other
+    third-party components. No user-supplied music tracks in Git history.
